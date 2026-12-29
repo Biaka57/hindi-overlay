@@ -2,8 +2,14 @@
   const pair = {sourceLanguage:"hi", targetLanguage:"en"};
   const host = document.createElement("div");
   const ui = host.attachShadow({mode:"closed"});
-  ui.innerHTML = `
-    <style>
+  function element(parent,tag,id,text) {
+    const el = document.createElement(tag);
+    if (id) el.id = id;
+    if (text) el.textContent = text;
+    parent.append(el);
+    return el;
+  }
+  element(ui,"style",null,`
       :host{all:initial;position:absolute;inset:0;z-index:65;pointer-events:none;container-type:inline-size;font-family:Arial,sans-serif}
       [hidden]{display:none!important}
       #bar{position:absolute;right:12px;top:10px;display:flex;align-items:center;gap:5px;pointer-events:auto}
@@ -13,13 +19,27 @@
       #cue{position:absolute;top:15%;width:94%;left:3%;text-align:center;font:600 clamp(16px,3.1cqw,48px)/1.42 Arial;color:white;overflow-wrap:anywhere}
       #cue span,#notice{background:#05090de6;padding:.12em .38em;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:5px}
       #notice{position:absolute;top:55px;left:50%;transform:translateX(-50%);text-align:center;color:#fff;width:max-content;max-width:78%;font:15px/1.5 Arial;padding:7px 12px}
-    </style>
-    <div id="bar"><button id="power" aria-pressed="false" title="Translate Hindi captions into English">HI → EN</button>
-    <button id="hide" aria-label="Hide controls. Click the extension toolbar icon to show them again">×</button></div>
-    <div id="cue" hidden><span lang="en"></span></div>
-    <div id="notice" role="status" hidden></div>`;
-  const get = s => ui.querySelector(s);
-  const power = get("#power"), bar = get("#bar"), notice = get("#notice");
+      #bar{max-width:97%}
+      #cue{max-height:68%;overflow:hidden}
+    `);
+  // Build with DOM nodes so Trusted Types policies cannot reject HTML strings.
+  const bar = element(ui,"div","bar");
+  const power = element(bar,"button","power","HI → EN");
+  power.title = "Translate Hindi CC or an open Hindi transcript";
+  power.setAttribute("aria-pressed","false");
+  const mirror = element(bar,"button","mirror","EN CC");
+  mirror.title = "Show an existing English track at the top without translation";
+  mirror.setAttribute("aria-pressed","false");
+  const hide = element(bar,"button","hide","×");
+  hide.setAttribute("aria-label","Hide controls. Use the extension icon to restore.");
+  const overlay = element(ui,"div","cue");
+  const line = element(overlay,"span");
+  line.lang = "en";
+  const notice = element(ui,"div","notice");
+  notice.setAttribute("role","status");
+  overlay.hidden = notice.hidden = true;
+  let mirrorOnly = false, needCC = false, wasAd = false;
+  let nextAttempt = 0, ccAttempts = 0, lastSent = 0;
   let player, video, film, translator, enabled = false, changedCC, timer, session = 0;
   let lastCue = "", lastChange = 0, lastHint = 0;
   function status(message, ms=4500) {
@@ -29,41 +49,96 @@
     if (ms) timer = setTimeout(() => notice.hidden = true,ms);
   }
   function draw(text) {
-    get("#cue span").textContent = text;
-    get("#cue").hidden = !text;
+    line.textContent = text;
+    overlay.hidden = !text;
     if (text) status("");
   }
   const queue = createCueQueue(text => translator.translate(text), draw,
     () => { draw(""); status("Translation failed. Switch HI → EN off and on to retry."); });
   function reset() {
     lastCue = "";
+    lastSent = 0;
     lastHint = lastChange = Date.now();
     queue.reset();
   }
+  function inAd() {
+    return player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting");
+  }
+  function requestCC() {
+    needCC = true;
+    nextAttempt = ccAttempts = 0;
+    enableCC();
+  }
   function enableCC() {
-    const cc = player?.querySelector(".ytp-subtitles-button");
-    if (cc && !cc.disabled && cc.getAttribute("aria-pressed") === "false") {
-      cc.click();
-      changedCC = cc;
-    }
+    if (!needCC || !player || inAd() || Date.now() < nextAttempt) return;
+    nextAttempt = Date.now()+750;
+    const cc = player.querySelector(".ytp-subtitles-button");
+    if (!cc || cc.disabled || cc.getAttribute("aria-disabled")==="true" ||
+        cc.hidden || !cc.getClientRects().length) return;
+    const pressed = cc.getAttribute("aria-pressed");
+    if (pressed === "true") { needCC = false; return; }
+    if (pressed !== "false" || ccAttempts >= 3) return;
+    ccAttempts++;
+    cc.click();
+    changedCC = cc;
+    if (cc.getAttribute("aria-pressed")==="true") needCC = false;
+  }
+  function visibleCue() {
+    const segments = Array.from(player.querySelectorAll(".ytp-caption-segment"))
+      .filter(el => el.getClientRects().length)
+      .map(el => el.textContent.trim()).filter(Boolean);
+    if (segments.length) return segments.join(" ");
+    return Array.from(player.querySelectorAll(".ytp-caption-window-container .caption-visual-line"))
+      .filter(el => el.getClientRects().length).map(el => el.innerText.trim()).join(" ");
+  }
+  function activeTranscript() {
+    // Only the visible, highlighted transcript line, never the entire transcript.
+    const segment = document.querySelector(
+      "transcript-segment-view-model.ytwTranscriptSegmentViewModelHostActive, ytd-transcript-segment-renderer[active]");
+    if (!segment?.getClientRects().length) return "";
+    const text = segment.querySelector("span.ytAttributedStringHost, .segment-text");
+    return text?.innerText.trim() || "";
+  }
+  const hindi = text => /[\u0900-\u097f]/u.test(text);
+  const latin = text => /[A-Za-z]/.test(text) && !hindi(text);
+  function readCue() {
+    const matches = mirrorOnly ? latin : hindi;
+    const live = visibleCue();
+    if (matches(live)) return live;
+    const transcript = activeTranscript();
+    return matches(transcript) ? transcript : "";
   }
   function stop() {
-    enabled = false;
+    enabled = mirrorOnly = needCC = wasAd = false;
+    mirror.setAttribute("aria-pressed","false");
+    mirror.textContent = "EN CC";
     session++;
     reset();
     translator?.destroy();
     translator = null;
-    if (changedCC?.isConnected && changedCC.getAttribute("aria-pressed")==="true") changedCC.click();
+    if (player && !inAd() && changedCC?.isConnected && changedCC.getAttribute("aria-pressed")==="true") changedCC.click();
     changedCC = null;
     power.textContent = "HI → EN";
     power.setAttribute("aria-pressed","false");
     status("");
   }
+  mirror.onclick = event => {
+    event.stopPropagation();
+    const off = mirrorOnly;
+    stop();
+    if (off) return;
+    mirrorOnly = enabled = true;
+    mirror.setAttribute("aria-pressed","true");
+    mirror.textContent = "EN CC on";
+    requestCC();
+    status("Choose English CC or open an English transcript. This mode only copies text.");
+  };
   power.onclick = async event => {
     event.stopPropagation();
-    if (enabled) { stop(); return; }
+    if (mirrorOnly) stop();
+    else if (enabled) { stop(); return; }
     if (!globalThis.Translator) {
-      status("Chrome Translator unavailable. Use current desktop Chrome with on-device translation enabled.",8000);
+      status("Chrome Translator unavailable. Select English subtitles on YouTube and click EN CC.",8000);
       return;
     }
     const token = ++session;
@@ -84,7 +159,7 @@
       power.textContent = "EN on";
       power.setAttribute("aria-pressed","true");
       reset();
-      enableCC();
+      requestCC();
       status("Choose Hindi under YouTube Settings → Subtitles/CC.",4000);
     } catch {
       if (session !== token) return;
@@ -92,7 +167,7 @@
       status("Hindi translation unavailable. Check Chrome, internet and language pack support, then retry.",8500);
     }
   };
-  get("#hide").onclick = e => { e.stopPropagation(); bar.hidden = true; };
+  hide.onclick = e => { e.stopPropagation(); bar.hidden = true; };
   chrome.runtime.onMessage.addListener(message => {
     if (message === "toggle-controls") bar.hidden = !bar.hidden;
   });
@@ -106,30 +181,49 @@
     const id = new URL(location.href).searchParams.get("v");
     if (player !== next || video !== media || film !== id) {
       player = next; video = media; film = id;
-      changedCC = null;
+      if (changedCC && !player.contains(changedCC)) changedCC = null;
       reset();
-      if (translator) enableCC();
+      if (translator || mirrorOnly) requestCC();
     }
     if (host.parentNode !== player) player.append(host);
-    if (!translator) return;
-    if (video.seeking || video.ended || player.classList.contains("ad-showing")) {
+    if (!translator && !mirrorOnly) return;
+    if (inAd()) {
+      if (!wasAd) reset();
+      wasAd = true;
+      return;
+    }
+    if (wasAd) {
+      wasAd = false;
+      if (needCC || changedCC) requestCC();
+    }
+    enableCC();
+    if (video.seeking || video.ended) {
       if (lastCue) reset();
       return;
     }
-    const cue = Array.from(player.querySelectorAll(".ytp-caption-segment"))
-      .map(el => el.textContent.trim()).filter(Boolean).join(" ");
+    const cue = readCue();
     const now = Date.now();
     if (cue !== lastCue) { lastCue = cue; lastChange = now; }
-    if (!cue || !/[\u0900-\u097f]/u.test(cue)) {
-      queue.update("");
+    if (!cue) {
+      if (mirrorOnly) draw(""); else queue.update("");
+      lastSent = 0;
       if (now-lastHint > 10000) {
-        status("Waiting for Hindi CC. Choose Hindi or Hindi (auto-generated) if available.");
+        status(mirrorOnly ? "Choose English CC or open the English transcript." :
+          "Choose Hindi CC or open Show transcript and select Hindi.");
         lastHint = now;
       }
       return;
     }
     lastHint = now;
-    if (now-lastChange >= 100) queue.update(cue);
+    if (mirrorOnly) {
+      if (line.textContent !== cue) draw(cue);
+      return;
+    }
+    // A rolling caption can change every frame. Don't wait forever for silence.
+    if (!lastSent || now-lastChange >= 100 || now-lastSent >= 480) {
+      queue.update(cue);
+      lastSent = now;
+    }
   }
   tick();
   setInterval(tick,120);
