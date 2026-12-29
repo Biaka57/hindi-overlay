@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Hindi Overlay for YouTube",
+  "version": "1.0.0",
+  "minimum_chrome_version": "138",
+  "description": "Translate Hindi captions into English at the top of YouTube videos using Chrome's on-device translator.",
+  "action": {"default_title": "Show or hide Hindi Overlay controls"},
+  "background": {"service_worker": "toolbar.js"},
+  "content_scripts": [{
+    "matches": ["https://www.youtube.com/*"],
+    "js": ["captions.js", "player.js"],
+    "run_at": "document_idle"
+  }]
+}
