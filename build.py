@@ -38,7 +38,7 @@ def main():
             raise ValueError('Digest mismatch for '+name)
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(data)
-    with zipfile.ZipFile(ROOT/'Hindi-Overlay-2.0.0.zip','w',zipfile.ZIP_DEFLATED,compresslevel=2) as out:
+    with zipfile.ZipFile(ROOT/'Hindi-Overlay-2.0.1.zip','w',zipfile.ZIP_DEFLATED,compresslevel=2) as out:
         for name in FILES: out.write(ROOT/name,name)
         for name in HASHES: out.write(CACHE/name,name)
 if __name__=='__main__':

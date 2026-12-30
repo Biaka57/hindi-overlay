@@ -32,12 +32,23 @@ chrome.action.onClicked.addListener(tab=>serial(async()=>{
     await send(id,{kind:'open',token});
     await chrome.offscreen.createDocument({url:'audio.html',reasons:['USER_MEDIA','WORKERS'],
       justification:'Process only the selected tab audio in a local Whisper worker and preserve speaker playback.'});
-    const streamId=await chrome.tabCapture.getMediaStreamId({targetTabId:id});
-    const answer=await toAudio({kind:'start',streamId,token});
-    if(!answer?.ok)throw Error(answer?.error||'Could not start tab audio.');
+    // Keep the one-use stream ID close to consumption. Only use the
+    // fallback for capture errors, not failures of the translation worker.
+    let captureError='';
+    try {
+      const streamId=await chrome.tabCapture.getMediaStreamId({targetTabId:id});
+      const result=await toAudio({kind:'start',streamId,token});
+      if(!result?.ok)captureError=result?.error||'No tab audio';
+    }catch(err){captureError=err.message||'Tab capture unavailable'}
+    if(captureError){
+      const direct=await send(id,{kind:'direct',token});
+      if(!direct?.ok)throw Error('Tab audio: '+captureError+'. Video audio: '+(direct?.error||'unavailable')+'.');
+      const init=await toAudio({kind:'start',direct:true,token});
+      if(!init?.ok)throw Error(init?.error||'Audio processor did not start.');
+    }
     await badge(id,'ON');
   }catch(e){
-    await shutdown('Start failed. '+ e.message+' Refresh the video and try again.');
+    await shutdown('Start failed. '+ e.message+' Close other recording tools, play a standard video, then restart.');
     await badge(id,'!');
   }
 }));
@@ -46,7 +57,7 @@ chrome.runtime.onMessage.addListener((msg,sender)=>{
   state.get('active').then(({active:a})=>{
     if(!a||a.token!==msg.token)return;
     if(sender.tab?.id===a.id && msg.kind==='stop') {
-      serial(async()=>{if((await state.get('active')).active?.token===msg.token)await shutdown()});
+      serial(async()=>{if((await state.get('active')).active?.token===msg.token)await shutdown(msg.reason||'')});
     } else if(sender.url===chrome.runtime.getURL('audio.html')){
       if(msg.kind==='error'){
         serial(async()=>{if((await state.get('active')).active?.token===msg.token)await shutdown(msg.reason)});

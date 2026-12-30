@@ -1,6 +1,55 @@
 (() => {
   let session,media,film,root,host,clockTimer,phase,mode,anchor,limit,output,bar,shade,info,live,stop;
   let lastTime=0, lastAt=0, outsideSeek=false, internalSeek=false, inAd=false, clearAt=0, started=0;
+  let directSource=null,originalMute=false;
+  function muteListening(on){
+    if(directSource)media.muted=on?true:originalMute;
+  }
+  function releaseDirect(){
+    if(!directSource)return;
+    muteListening(false);
+    directSource.dispose();directSource=null;
+  }
+  // Use a video element audio track only if Chrome rejects tab capture.
+  // No video frames, screen picker, microphone, or external server.
+  function directAudio(){
+    const capture=media.captureStream();
+    const track=capture.getAudioTracks()[0];
+    for(const t of capture.getTracks())if(t!==track)t.stop();
+    if(!track)throw Error('No playable audio track. Start playback before clicking the extension.');
+    let ctx,source,tap;
+    const dispose=()=>{
+      track.onended=null;track.stop();
+      if(tap){tap.onaudioprocess=null;tap.disconnect()}
+      source?.disconnect();
+      if(ctx)ctx.close().catch(()=>{});
+    };
+    try{
+      ctx=new AudioContext({sampleRate:16000});
+      source=ctx.createMediaStreamSource(new MediaStream([track]));
+      // The fallback runs in an isolated content script. Do not inject
+      // worklet code into the web page or make extension files public.
+      tap=ctx.createScriptProcessor(2048,1,1);
+      let offset=0,packet=new Float32Array(1600),seq=-1;
+      tap.onaudioprocess=e=>{
+        if(!session||stopping||ad()||media.paused||media.seeking||
+            !['listen','live'].includes(phase)){offset=0;return}
+        if(seq!==cycle){offset=0;seq=cycle}
+        const samples=e.inputBuffer.getChannelData(0);
+        for(let i=0;i<samples.length;i++){
+          packet[offset++]=samples[i];
+          if(offset===1600){post('samples',{frame:Array.from(packet)});offset=0}
+        }
+      };
+      source.connect(tap);tap.connect(ctx.destination);
+      const unlock=()=>ctx.resume().catch(()=>{});
+      unlock();
+      document.addEventListener('click',unlock,true);
+      track.onended=()=>{if(session && directSource)end('The audio track changed. Play the video and click Hindi Overlay again.')};
+      originalMute=media.muted;
+      directSource={ctx,dispose:()=>{document.removeEventListener('click',unlock,true);dispose()}};
+    }catch(e){dispose();throw e}
+  }
   let autoResume=false, stopping=false, cycle=0;
   const id=()=>location.pathname==='/watch'?new URL(location.href).searchParams.get('v'):null;
   const player=()=>document.querySelector('#movie_player');
@@ -45,7 +94,7 @@
   function onSeeked(){internalSeek=false}
   function play(){media.play().catch(()=>{info.textContent='Press play to continue'})}
   function cleanup(reason=''){
-    clearInterval(clockTimer);
+    clearInterval(clockTimer);releaseDirect();
     media?.removeEventListener('seeking',onSeek);
     media?.removeEventListener('seeked',onSeeked);
     if(session && !ad() && mode==='sync' && ['listen','wait'].includes(phase) && id()===film && !outsideSeek){
@@ -58,15 +107,16 @@
     show();mask(reason);bar.hidden=true;
     const old=host;setTimeout(()=>old.remove(),9500);
   }
-  function end(){
+  function end(reason=''){
     if(stopping||!session)return;
     stopping=true;
-    chrome.runtime.sendMessage({dest:'background',kind:'stop',token:session}).catch(()=>cleanup());
+    chrome.runtime.sendMessage({dest:'background',kind:'stop',token:session,reason}).catch(()=>cleanup());
   }
   function restart(){
     cycle++;show();clearAt=0;outsideSeek=false;
     anchor=media.currentTime;lastTime=anchor;lastAt=performance.now();
     phase=mode==='sync'?'listen':'live';
+    muteListening(mode==='sync');
     post('reset',{sync:mode==='sync',anchor});
     mask();info.textContent=mode==='sync'?'Sync · listening':'Live · listening';
     live.textContent=mode==='sync'?'Go live':'Use sync';
@@ -86,12 +136,16 @@
     if(host.parentNode!==root)root.append(host);
     const now=performance.now(), t=media.currentTime;
     if(ad()){
-      if(!inAd){inAd=true;cycle++;post('reset',{sync:false,anchor:0});show();mask();info.textContent='Ad · waiting'}
+      if(!inAd){muteListening(false);inAd=true;cycle++;post('reset',{sync:false,anchor:0});show();mask();info.textContent='Ad · waiting'}
       return;
     }
     if(inAd){inAd=false;if(phase!=='loading')restart()}
     if(phase==='loading'){
-      if(now-started>120000)end();
+      if(now-started>120000)end('Model loading timed out. Check that the models and vendor folders were extracted.');
+      return;
+    }
+    if(directSource && directSource.ctx.state==='suspended'){
+      mask('Click inside the video to enable sound, then press play.');
       return;
     }
     if(outsideSeek){restart();return}
@@ -145,6 +199,11 @@
     if(m.kind==='open'){begin(m.token);respond({ok:true});return}
     if(m.kind==='closed'){cleanup(m.reason);return}
     if(m.token!==session||!session)return;
+    if(m.kind==='direct'){
+      try{directAudio();mask('Using video audio · loading speech model…');respond({ok:true})}
+      catch(e){respond({ok:false,error:e.message})}
+      return;
+    }
     if(m.kind==='ready'){
       if(ad()){phase='live';if(autoResume)play();return}
       restart();if(autoResume)play();tick();return;
@@ -153,7 +212,7 @@
     if(m.kind==='status'){info.textContent=m.message;return}
     if(m.kind!=='subtitle')return;
     if(phase==='wait'){
-      phase='replay';mask();info.textContent=m.text?'Synced · English':'No clear speech';
+      muteListening(false);phase='replay';mask();info.textContent=m.text?'Synced · English':'No clear speech';
       seek(anchor);show(m.text);play();
     }else if(phase==='live'&&m.text){
       info.textContent='Live · English';show(m.text);

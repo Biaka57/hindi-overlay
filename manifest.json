@@ -1,14 +1,33 @@
 {
   "manifest_version": 3,
   "name": "Hindi Overlay • Speech to English",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Listen to Hindi speech in a YouTube tab and show English subtitles locally. No YouTube captions needed.",
   "minimum_chrome_version": "116",
-  "cross_origin_embedder_policy":{"value":"require-corp"},
-  "cross_origin_opener_policy":{"value":"same-origin"},
-  "permissions": ["activeTab","tabCapture","offscreen","storage"],
-  "action": {"default_title":"Start or stop Hindi audio translation"},
-  "background": {"service_worker":"background.js"},
-  "content_scripts":[{"matches":["https://www.youtube.com/*"],"js":["player.js"],"run_at":"document_idle"}],
-  "content_security_policy":{"extension_pages":"script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self'; worker-src 'self'"}
+  "permissions": [
+    "activeTab",
+    "tabCapture",
+    "offscreen",
+    "storage"
+  ],
+  "action": {
+    "default_title": "Start or stop Hindi audio translation"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "player.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self'; worker-src 'self'"
+  }
 }

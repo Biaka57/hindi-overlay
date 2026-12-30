@@ -32,3 +32,49 @@ test('no reliance on caption segments or Chrome Translator',()=>{
   const engine=fs.readFileSync('engine.js','utf8');
   assert.match(engine,/language:'hindi',task:'translate'/);assert.match(engine,/allowRemoteModels=false/);
 });
+
+test('offscreen capture document runs without cross-origin isolation',()=>{
+  const m=require('./manifest.json');
+  assert.equal(m.cross_origin_embedder_policy,undefined);
+  assert.equal(m.cross_origin_opener_policy,undefined);
+});
+async function startWithCapture(scenario){
+  const seen=[],session={};
+  let start,finish;
+  const done=new Promise(r=>finish=r);
+  const chrome={
+    storage:{session:{get:async()=>session,set:async values=>Object.assign(session,values),remove:async key=>delete session[key]}},
+    action:{onClicked:{addListener:fn=>start=fn},setBadgeText:async({text})=>{
+      if(['ON','!'].includes(text))finish({seen,text,session});
+    }},
+    runtime:{onMessage:{addListener(){}},sendMessage:async m=>{
+      seen.push(m.direct?'local engine':'tab engine');
+      if(m.direct||scenario==='normal')return {ok:true};
+      return {error:'AbortError · Error starting tab capture'};
+    }},
+    tabs:{sendMessage:async(id,m)=>{
+      seen.push(m.kind);
+      if(m.kind==='check')return {url:'demo'};
+      if(m.kind==='direct')return scenario==='neither'?{error:'no media'}:{ok:true};
+    },onRemoved:{addListener(){}},onUpdated:{addListener(){}}},
+    tabCapture:{getMediaStreamId:async()=>{if(scenario==='no-id')throw Error('capture unavailable');return 'test'}},
+    offscreen:{createDocument:async()=>{},closeDocument:async()=>{}}
+  };
+  vm.runInNewContext(fs.readFileSync('background.js','utf8'),{chrome,crypto:require('node:crypto'),console});
+  start({id:42,url:'https://www.youtube.com/watch?v=demo'});
+  return done;
+}
+test('normal capture uses the tab once',async()=>{
+  const {seen,text}=await startWithCapture('normal');
+  assert.equal(text,'ON'); assert.deepEqual(seen,['check','open','tab engine']);
+});
+test('both stream ID and tab start errors switch to player audio',async()=>{
+  for(const failure of ['no-id','abort']){
+    const {seen,text}=await startWithCapture(failure);
+    assert.equal(text,'ON');assert.deepEqual(seen.slice(-2),['direct','local engine']);
+  }
+});
+test('if neither path works, clear the session and release the player',async()=>{
+  const {seen,text,session}=await startWithCapture('neither');
+  assert.equal(text,'!');assert.equal(session.active,undefined);assert.equal(seen.at(-1),'closed');
+});
