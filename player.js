@@ -1,230 +1,164 @@
 (() => {
-  const pair = {sourceLanguage:"hi", targetLanguage:"en"};
-  const host = document.createElement("div");
-  const ui = host.attachShadow({mode:"closed"});
-  function element(parent,tag,id,text) {
-    const el = document.createElement(tag);
-    if (id) el.id = id;
-    if (text) el.textContent = text;
-    parent.append(el);
-    return el;
+  let session,media,film,root,host,clockTimer,phase,mode,anchor,limit,output,bar,shade,info,live,stop;
+  let lastTime=0, lastAt=0, outsideSeek=false, internalSeek=false, inAd=false, clearAt=0, started=0;
+  let autoResume=false, stopping=false, cycle=0;
+  const id=()=>location.pathname==='/watch'?new URL(location.href).searchParams.get('v'):null;
+  const player=()=>document.querySelector('#movie_player');
+  const ad=()=>root.classList.contains('ad-showing')||root.classList.contains('ad-interrupting');
+  function add(parent,tag,text=''){
+    const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;
   }
-  element(ui,"style",null,`
-      :host{all:initial;position:absolute;inset:0;z-index:65;pointer-events:none;container-type:inline-size;font-family:Arial,sans-serif}
+  function layout(){
+    host=document.createElement('div');
+    const ui=host.attachShadow({mode:'closed'});
+    add(ui,'style',`
+      :host{all:initial;display:block;position:absolute;inset:0;z-index:69;pointer-events:none;container-type:inline-size}
       [hidden]{display:none!important}
-      #bar{position:absolute;right:12px;top:10px;display:flex;align-items:center;gap:5px;pointer-events:auto}
-      button{background:#15191ff2;color:white;border:1px solid #ffffff50;padding:7px 10px;border-radius:16px;font:600 13px Arial;cursor:pointer}
-      button:hover,button:focus-visible{background:#384958}
-      button[aria-pressed=true]{color:#102628;background:#88ecd2}
-      #cue{position:absolute;top:15%;width:94%;left:3%;text-align:center;font:600 clamp(16px,3.1cqw,48px)/1.42 Arial;color:white;overflow-wrap:anywhere}
-      #cue span,#notice{background:#05090de6;padding:.12em .38em;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:5px}
-      #notice{position:absolute;top:55px;left:50%;transform:translateX(-50%);text-align:center;color:#fff;width:max-content;max-width:78%;font:15px/1.5 Arial;padding:7px 12px}
-      #bar{max-width:97%}
-      #cue{max-height:68%;overflow:hidden}
+      .shade{position:absolute;inset:0 0 15%;background:linear-gradient(180deg,#0a1e2b,#122532 78%,transparent);display:grid;place-content:center;color:white;text-align:center;font:600 clamp(15px,2.8cqw,28px) system-ui;padding:6%}
+      .bar{position:absolute;top:2%;right:2%;display:flex;align-items:center;gap:6px;font:600 13px system-ui;max-width:95%}
+      button,small{color:white;font:inherit;background:#10202eea;border:1px solid #ffffff45;border-radius:22px;padding:7px 12px}
+      small{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+      button{pointer-events:auto;cursor:pointer;white-space:nowrap}button:hover{background:#264c5e}
+      button:last-child{color:#99f6df}
+      .sub{position:absolute;top:16%;left:5%;width:90%;color:white;text-align:center;font:600 clamp(15px,3.1cqw,52px)/1.42 Arial;overflow-wrap:anywhere}
+      .sub span{background:#05090de8;box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:3px 7px;border-radius:5px}
     `);
-  // Build with DOM nodes so Trusted Types policies cannot reject HTML strings.
-  const bar = element(ui,"div","bar");
-  const power = element(bar,"button","power","HI → EN");
-  power.title = "Translate Hindi CC or an open Hindi transcript";
-  power.setAttribute("aria-pressed","false");
-  const mirror = element(bar,"button","mirror","EN CC");
-  mirror.title = "Show an existing English track at the top without translation";
-  mirror.setAttribute("aria-pressed","false");
-  const hide = element(bar,"button","hide","×");
-  hide.setAttribute("aria-label","Hide controls. Use the extension icon to restore.");
-  const overlay = element(ui,"div","cue");
-  const line = element(overlay,"span");
-  line.lang = "en";
-  const notice = element(ui,"div","notice");
-  notice.setAttribute("role","status");
-  overlay.hidden = notice.hidden = true;
-  let mirrorOnly = false, needCC = false, wasAd = false;
-  let nextAttempt = 0, ccAttempts = 0, lastSent = 0;
-  let player, video, film, translator, enabled = false, changedCC, timer, session = 0;
-  let lastCue = "", lastChange = 0, lastHint = 0;
-  function status(message, ms=4500) {
-    clearTimeout(timer);
-    notice.textContent = message;
-    notice.hidden = !message;
-    if (ms) timer = setTimeout(() => notice.hidden = true,ms);
+    shade=add(ui,'div');shade.className='shade';
+    bar=add(ui,'div');bar.className='bar';info=add(bar,'small','Hindi audio');
+    live=add(bar,'button','Go live');stop=add(bar,'button','Stop');
+    const box=add(ui,'div');box.className='sub';output=add(box,'span');output.lang='en';output.hidden=true;
+    live.onclick=e=>{e.stopPropagation();switchMode()};
+    stop.onclick=e=>{e.stopPropagation();end()};
+    root.append(host);
   }
-  function draw(text) {
-    line.textContent = text;
-    overlay.hidden = !text;
-    if (text) status("");
+  function show(text=''){output.textContent=text;output.hidden=!text}
+  function mask(message=''){shade.textContent=message;shade.hidden=!message}
+  function post(kind,attrs={}){
+    if(!session)return;
+    chrome.runtime.sendMessage({dest:'audio',token:session,kind,cycle,...attrs}).catch(()=>{});
   }
-  const queue = createCueQueue(text => translator.translate(text), draw,
-    () => { draw(""); status("Translation failed. Switch HI → EN off and on to retry."); });
-  function reset() {
-    lastCue = "";
-    lastSent = 0;
-    lastHint = lastChange = Date.now();
-    queue.reset();
+  function seek(to){
+    if(Math.abs(media.currentTime-to)<0.04)return;
+    internalSeek=true;media.currentTime=to;
   }
-  function inAd() {
-    return player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting");
+  function onSeek(){if(!internalSeek)outsideSeek=true}
+  function onSeeked(){internalSeek=false}
+  function play(){media.play().catch(()=>{info.textContent='Press play to continue'})}
+  function cleanup(reason=''){
+    clearInterval(clockTimer);
+    media?.removeEventListener('seeking',onSeek);
+    media?.removeEventListener('seeked',onSeeked);
+    if(session && !ad() && mode==='sync' && ['listen','wait'].includes(phase) && id()===film && !outsideSeek){
+      seek(anchor);if(phase==='wait'&&autoResume)play();
+    }
+    if(session && phase==='loading' && autoResume && id()===film)play();
+    session=null;
+    if(!host)return;
+    if(!reason){host.remove();return}
+    show();mask(reason);bar.hidden=true;
+    const old=host;setTimeout(()=>old.remove(),9500);
   }
-  function requestCC() {
-    needCC = true;
-    nextAttempt = ccAttempts = 0;
-    enableCC();
+  function end(){
+    if(stopping||!session)return;
+    stopping=true;
+    chrome.runtime.sendMessage({dest:'background',kind:'stop',token:session}).catch(()=>cleanup());
   }
-  function enableCC() {
-    if (!needCC || !player || inAd() || Date.now() < nextAttempt) return;
-    nextAttempt = Date.now()+750;
-    const cc = player.querySelector(".ytp-subtitles-button");
-    if (!cc || cc.disabled || cc.getAttribute("aria-disabled")==="true" ||
-        cc.hidden || !cc.getClientRects().length) return;
-    const pressed = cc.getAttribute("aria-pressed");
-    if (pressed === "true") { needCC = false; return; }
-    if (pressed !== "false" || ccAttempts >= 3) return;
-    ccAttempts++;
-    cc.click();
-    changedCC = cc;
-    if (cc.getAttribute("aria-pressed")==="true") needCC = false;
+  function restart(){
+    cycle++;show();clearAt=0;outsideSeek=false;
+    anchor=media.currentTime;lastTime=anchor;lastAt=performance.now();
+    phase=mode==='sync'?'listen':'live';
+    post('reset',{sync:mode==='sync',anchor});
+    mask();info.textContent=mode==='sync'?'Sync · listening':'Live · listening';
+    live.textContent=mode==='sync'?'Go live':'Use sync';
   }
-  function visibleCue() {
-    const segments = Array.from(player.querySelectorAll(".ytp-caption-segment"))
-      .filter(el => el.getClientRects().length)
-      .map(el => el.textContent.trim()).filter(Boolean);
-    if (segments.length) return segments.join(" ");
-    return Array.from(player.querySelectorAll(".ytp-caption-window-container .caption-visual-line"))
-      .filter(el => el.getClientRects().length).map(el => el.innerText.trim()).join(" ");
+  function switchMode(){
+    if(!session)return;
+    if(mode==='sync' && ['listen','wait'].includes(phase) && !ad()){
+      seek(anchor);if(phase==='wait'&&autoResume)play();
+    }
+    mode=mode==='sync'?'live':'sync';
+    if(phase==='loading'){live.textContent=mode==='sync'?'Go live':'Use sync';return}
+    restart();
   }
-  function activeTranscript() {
-    // Only the visible, highlighted transcript line, never the entire transcript.
-    const segment = document.querySelector(
-      "transcript-segment-view-model.ytwTranscriptSegmentViewModelHostActive, ytd-transcript-segment-renderer[active]");
-    if (!segment?.getClientRects().length) return "";
-    const text = segment.querySelector("span.ytAttributedStringHost, .segment-text");
-    return text?.innerText.trim() || "";
-  }
-  const hindi = text => /[\u0900-\u097f]/u.test(text);
-  const latin = text => /[A-Za-z]/.test(text) && !hindi(text);
-  function readCue() {
-    const matches = mirrorOnly ? latin : hindi;
-    const live = visibleCue();
-    if (matches(live)) return live;
-    const transcript = activeTranscript();
-    return matches(transcript) ? transcript : "";
-  }
-  function stop() {
-    enabled = mirrorOnly = needCC = wasAd = false;
-    mirror.setAttribute("aria-pressed","false");
-    mirror.textContent = "EN CC";
-    session++;
-    reset();
-    translator?.destroy();
-    translator = null;
-    if (player && !inAd() && changedCC?.isConnected && changedCC.getAttribute("aria-pressed")==="true") changedCC.click();
-    changedCC = null;
-    power.textContent = "HI → EN";
-    power.setAttribute("aria-pressed","false");
-    status("");
-  }
-  mirror.onclick = event => {
-    event.stopPropagation();
-    const off = mirrorOnly;
-    stop();
-    if (off) return;
-    mirrorOnly = enabled = true;
-    mirror.setAttribute("aria-pressed","true");
-    mirror.textContent = "EN CC on";
-    requestCC();
-    status("Choose English CC or open an English transcript. This mode only copies text.");
-  };
-  power.onclick = async event => {
-    event.stopPropagation();
-    if (mirrorOnly) stop();
-    else if (enabled) { stop(); return; }
-    if (!globalThis.Translator) {
-      status("Chrome Translator unavailable. Select English subtitles on YouTube and click EN CC.",8000);
+  function tick(){
+    if(!session||stopping)return;
+    if(id()!==film||player()!==root||!media.isConnected)return end();
+    if(host.parentNode!==root)root.append(host);
+    const now=performance.now(), t=media.currentTime;
+    if(ad()){
+      if(!inAd){inAd=true;cycle++;post('reset',{sync:false,anchor:0});show();mask();info.textContent='Ad · waiting'}
       return;
     }
-    const token = ++session;
-    enabled = true;
-    power.textContent = "Cancel";
-    status("Preparing Hindi → English…",0);
-    try {
-      const availability = await Translator.availability(pair);
-      if (session !== token) return;
-      if (availability === "unavailable") throw Error("unavailable");
-      const model = await Translator.create({...pair, monitor(m) {
-        m.addEventListener("downloadprogress", e => {
-          if (session === token) status("Downloading language pack · "+Math.round(e.loaded*100)+"%",0);
-        });
-      }});
-      if (session !== token) { model.destroy(); return; }
-      translator = model;
-      power.textContent = "EN on";
-      power.setAttribute("aria-pressed","true");
-      reset();
-      requestCC();
-      status("Choose Hindi under YouTube Settings → Subtitles/CC.",4000);
-    } catch {
-      if (session !== token) return;
-      stop();
-      status("Hindi translation unavailable. Check Chrome, internet and language pack support, then retry.",8500);
-    }
-  };
-  hide.onclick = e => { e.stopPropagation(); bar.hidden = true; };
-  chrome.runtime.onMessage.addListener(message => {
-    if (message === "toggle-controls") bar.hidden = !bar.hidden;
-  });
-  function tick() {
-    const next = location.pathname === "/watch" && document.querySelector("#movie_player");
-    const media = next && next.querySelector("video");
-    if (!media) {
-      if (player) {stop(); host.remove(); player = video = null;}
+    if(inAd){inAd=false;if(phase!=='loading')restart()}
+    if(phase==='loading'){
+      if(now-started>120000)end();
       return;
     }
-    const id = new URL(location.href).searchParams.get("v");
-    if (player !== next || video !== media || film !== id) {
-      player = next; video = media; film = id;
-      if (changedCC && !player.contains(changedCC)) changedCC = null;
-      reset();
-      if (translator || mirrorOnly) requestCC();
-    }
-    if (host.parentNode !== player) player.append(host);
-    if (!translator && !mirrorOnly) return;
-    if (inAd()) {
-      if (!wasAd) reset();
-      wasAd = true;
+    if(outsideSeek){restart();return}
+    if(media.seeking||internalSeek)return;
+    if(phase==='wait'){
+      if(!media.paused)media.pause();
+      if(now-started>120000){info.textContent='Translation is slow · try live mode'}
       return;
     }
-    if (wasAd) {
-      wasAd = false;
-      if (needCC || changedCC) requestCC();
-    }
-    enableCC();
-    if (video.seeking || video.ended) {
-      if (lastCue) reset();
-      return;
-    }
-    const cue = readCue();
-    const now = Date.now();
-    if (cue !== lastCue) { lastCue = cue; lastChange = now; }
-    if (!cue) {
-      if (mirrorOnly) draw(""); else queue.update("");
-      lastSent = 0;
-      if (now-lastHint > 10000) {
-        status(mirrorOnly ? "Choose English CC or open the English transcript." :
-          "Choose Hindi CC or open Show transcript and select Hindi.");
-        lastHint = now;
+    if(phase==='replay'){
+      if(t+0.025>=limit || media.ended){
+        if(media.ended||limit>=media.duration-0.05){show();phase='done';end();return}
+        restart();
       }
       return;
     }
-    lastHint = now;
-    if (mirrorOnly) {
-      if (line.textContent !== cue) draw(cue);
-      return;
+    if(phase==='live'&&clearAt && now>=clearAt){show();clearAt=0}
+    const moving=!media.paused&&!media.ended&&media.readyState>=2;
+    if(phase==='listen'){
+      const duration=Math.max(0,t-anchor);
+      if(!moving&&!duration)mask('Press play to translate Hindi speech');
+      else if(moving)mask('Listening to Hindi · '+Math.min(100,Math.floor(duration/7*100))+'%');
+      else mask('Paused · press play to continue');
+      if(duration>=7 || (media.ended && duration>0.15)){
+        autoResume=true;limit=t;phase='wait';started=now;media.pause();
+        mask('Translating on this device…');info.textContent='Sync · preparing subtitles';
+        post('finish',{time:t});return;
+      }
     }
-    // A rolling caption can change every frame. Don't wait forever for silence.
-    if (!lastSent || now-lastChange >= 100 || now-lastSent >= 480) {
-      queue.update(cue);
-      lastSent = now;
-    }
+    if(media.ended){end();return}
+    const discontinuity=Math.abs(t-lastTime)>Math.max(1,(now-lastAt)/1000*media.playbackRate+0.65);
+    if(discontinuity){restart();return}
+    lastAt=now;lastTime=t;
+    post('clock',{time:t,playing:moving,rate:media.playbackRate});
   }
-  tick();
-  setInterval(tick,120);
+  function begin(token){
+    if(session)cleanup();
+    root=player();media=root.querySelector('video.html5-main-video,video');film=id();
+    session=token;stopping=false;inAd=false;outsideSeek=internalSeek=false;
+    mode=Number.isFinite(media.duration)&&!root.classList.contains('ytp-live')?'sync':'live';
+    phase='loading';started=performance.now();autoResume=!media.paused && !ad();
+    if(autoResume)media.pause();
+    layout();mask('Loading the local Hindi speech model…');
+    live.textContent=mode==='sync'?'Go live':'Use sync';
+    media.addEventListener('seeking',onSeek);media.addEventListener('seeked',onSeeked);
+    clockTimer=setInterval(tick,100);tick();
+  }
+  chrome.runtime.onMessage.addListener((m,sender,respond)=>{
+    if(m.dest!=='player')return;
+    if(m.kind==='check'){respond({url:player()?.querySelector('video')&&id()});return}
+    if(m.kind==='open'){begin(m.token);respond({ok:true});return}
+    if(m.kind==='closed'){cleanup(m.reason);return}
+    if(m.token!==session||!session)return;
+    if(m.kind==='ready'){
+      if(ad()){phase='live';if(autoResume)play();return}
+      restart();if(autoResume)play();tick();return;
+    }
+    if(m.cycle!==cycle||ad()||outsideSeek)return;
+    if(m.kind==='status'){info.textContent=m.message;return}
+    if(m.kind!=='subtitle')return;
+    if(phase==='wait'){
+      phase='replay';mask();info.textContent=m.text?'Synced · English':'No clear speech';
+      seek(anchor);show(m.text);play();
+    }else if(phase==='live'&&m.text){
+      info.textContent='Live · English';show(m.text);
+      clearAt=performance.now()+Math.min(8500,Math.max(2800,m.text.length*63));
+    }
+  });
+  window.addEventListener('pagehide',end);
 })();

@@ -1,47 +1,38 @@
-# Hindi Overlay for YouTube
+# Hindi Overlay 2 · Spoken Hindi to English
 
-Read English at the top of a YouTube video while keeping the original Hindi captions visible below. Chrome translates the captions on your device. This is an independent community project.
+A desktop Chrome extension that listens to the current YouTube tab after a toolbar click. It uses a local multilingual Whisper Small model to translate speech directly into English, including on videos with **CC switched off**. It draws text near the top of the video. No microphone, YouTube transcript, API key, Python server or account is needed to watch.
 
-## Install on desktop Chrome 138 or newer
+## Install the packaged extension
 
-1. [Download the extension ZIP](https://github.com/Biaka57/hindi-overlay/releases/latest/download/hindi-overlay.zip) and extract it to a permanent folder. Alternatively, use GitHub's **Code → Download ZIP** and extract the source.
-2. Open `chrome://extensions` in Chrome and enable **Developer mode**.
-3. Click **Load unpacked** and choose the extracted folder that contains manifest.json.
-4. Reload any open YouTube watch tabs. Pin Hindi Overlay in Chrome's Extensions menu for easy access to its controls.
+1. Download **Hindi-Overlay-2.0.0.zip** from [Releases](https://github.com/Biaka57/hindi-overlay/releases) and extract it into a permanent folder. The large download contains the speech model. The repository's source ZIP needs a build first.
+2. Open `chrome://extensions` in desktop Chrome 116 or later. Disable the old caption-based version to prevent two overlays. Turn on **Developer mode**, choose **Load unpacked** and select the extracted folder containing manifest.json.
+3. Pin **Hindi Overlay • Speech to English** from the Extensions menu. Refresh any open YouTube tabs.
 
-This is an unpacked extension. It has no Chrome Web Store listing or automatic updates.
+## Watch
 
-To update an unpacked copy, replace the files in the same folder with this release, click **Reload** on the extension card, then refresh your YouTube tab.
+Open a regular www.youtube.com/watch video. Use **1× speed** with YouTube sound on, and turn CC off to test audio-only translation. Play the video and click the extension's toolbar icon. Allow time to load the model. If the tab was paused, press play when prompted. Keep the tab in the foreground.
 
-## Watch a video
+- **Sync** is the default on recorded videos. The extension silently listens to about seven seconds, pauses to translate, then plays that section with its original sound and English text. It repeats automatically. This is section-level timing. There are waits between sections and the subtitles are not word-by-word. Seeking resets the current section.
+- **Go live** keeps the video playing. Text appears after each speech chunk is translated. The delay depends on the processor. If the device cannot keep up, older pending audio can be skipped. **Use sync** returns to section playback. Use live mode on non-seekable videos.
+- Click **Stop** or the toolbar icon again to end capture and free the model. Changing videos ends the session.
 
-Open a standard www.youtube.com/watch video. Click **HI → EN** in the upper right of the player. Chrome may need to download its Hindi–English language pack the first time. Keep the tab open while it downloads.
+## Troubleshooting
 
-The extension tries to turn on CC. In YouTube's **Settings → Subtitles/CC**, choose **Hindi** or **Hindi (auto-generated)**. English appears automatically above the original captions as the video plays.
+- A **YT** badge means the extension needs a standard YouTube watch page. For **!**, refresh the page after installing, close other tab recording tools, then try again.
+- If the video goes quiet in Sync, it is preparing the next section. If there is no speech, check the player's volume and confirm the speaker is actually using Hindi. The model cannot recover audio that the tab does not play.
+- If playback is slow, use Sync, close other large applications or choose a shorter video. The CPU workload is substantial. Expect long waits on older laptops.
+- The model can mishear words and invent text, particularly on music, names, background noise and mixed-language speech. Avoid relying on it for safety-critical translations. Ads are skipped when the player exposes its ad state. Shorts, embeds, mobile and protected playback are not supported.
 
-**EN on** turns translation off. The × hides controls without stopping translation. Click the toolbar icon to bring them back.
+## Privacy
 
-## If there is no English overlay
+The extension processes the selected tab's audio, including any other sounds playing in that tab, in memory. It does not upload or save audio or transcripts. Model and runtime files are bundled. The extension has access to YouTube watch-page elements to control playback and draw the overlay. It uses tabCapture, activeTab, an offscreen document and session storage for the active tab identifier and session control. It never requests microphone access.
 
-1. Wait for the main video to start. The extension skips ads. Check that Hindi captions are actually visible. YouTube may default to English even for a Hindi video.
-2. If the Hindi track is missing from the player, expand the video description, click **Show transcript**, then select **Hindi** in the transcript language settings. Keep the panel open. The extension can translate the highlighted line when the player lacks a Hindi cue. Transcript timing is coarser than CC timing.
-3. If Chrome cannot translate, select an existing **English** track or YouTube's **Auto-translate → English** where available. Click **EN CC** to display that track at the top. This mode mirrors Latin-script captions or the highlighted transcript line and assumes you selected English. It does not translate the text again.
+## Build and tests
 
-## Limits
+Run `python build.py` with Python 3.10+ in this source folder to download the pinned model and runtime, verify the files and build the ZIP. The installed extension does not require Python. Run `node --test test.cjs` with Node.js 20+ for unit tests. Only files explicitly listed in build.py are packaged.
 
-- This version reads displayed captions or an open transcript. It cannot transcribe audio, work without either text source, or reliably translate Hindi written in Latin letters. Choose Hindi yourself because other languages also use Devanagari.
-- Regular desktop watch pages only. Shorts, embedded videos, mobile apps and picture-in-picture are outside this release.
-- Machine translation can be inaccurate or lag fast speech. Rapid updates can skip intermediate text. YouTube player changes can break caption detection.
-- For local Hindi translation, Chrome must support the [Translator API](https://developer.chrome.com/docs/ai/translator-api) and allow the language pack. A browser policy or insufficient storage may prevent installation.
-- The active transcript selection was checked on a [Hindi watch page](https://www.youtube.com/watch?v=vzlK59IG5K4) at 0:00 and 0:08. Automated tests use a simulated player and translator. End-to-end playback with the installed extension is unverified.
+A local Chromium harness ran the actual Web Audio processor, speech worker and overlay on recorded Hindi from [Google FLEURS](https://huggingface.co/datasets/google/fleurs), with simulated extension APIs and player timing. The test audio is not distributed. The installed Chrome extension still needs a live YouTube playback test.
 
-## Privacy and permissions
+## Credits
 
-The content script runs on www.youtube.com so it can follow navigation from the home page to a watch page. The extension reads visible caption text and, as a fallback, the active line of an open transcript, uses Chrome's local translation model, and keeps up to 100 cue translations in memory. It clears this cache when you stop or change videos. It does not record audio or send captions to a remote translation service. Chrome manages language pack downloads. No API key or extension account is required.
-
-## Test or contribute
-
-Run `node --test test.cjs` with Node.js 20 or newer. No dependencies or build step.
-For a manual smoke test, try Hindi CC in normal and fullscreen playback, seek, pause, navigate to another video and switch translation off. Confirm captions disappear on an uncaptained video. If filing an issue, include your Chrome version, caption type, a public video link and timestamp. Exclude cookies, account details and private recordings.
-
-MIT license. See LICENSE.
+Original extension code is MIT licensed. The bundled [Whisper Small](https://huggingface.co/onnx-community/whisper-small) model is an ONNX conversion of OpenAI Whisper. Transformers.js 3.8.1 is Apache-2.0 and ONNX Runtime Web is MIT licensed. See the bundled license files.
