@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib, io, tarfile, urllib.request, zipfile
 ROOT=Path(__file__).resolve().parent
 CACHE=ROOT/'.cache'
-FILES='manifest.json background.js player.js audio.html audio.js pcm.js segment.mjs engine.js LICENSE WHISPER-LICENSE.txt ONNX-LICENSE.txt TRANSFORMERS-LICENSE.txt README.md'.split()
+FILES='manifest.json background.js player.js audio.html recovery.html audio.js pcm.js segment.mjs engine.js LICENSE WHISPER-LICENSE.txt ONNX-LICENSE.txt TRANSFORMERS-LICENSE.txt README.md'.split()
 MODEL='https://huggingface.co/onnx-community/whisper-small/resolve/36050c46d777d46dc4b5f43f6d90574fc38f8732/'
 RUNTIME='https://registry.npmjs.org/@huggingface/transformers/-/transformers-3.8.1.tgz'
 HASHES={'vendor/ort-wasm-simd-threaded.jsep.mjs': '08fb86ec433c78bfb032c5d84a68b8e8e5a8d81268fa39e24314179a5767a5b9',
@@ -38,7 +38,7 @@ def main():
             raise ValueError('Digest mismatch for '+name)
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(data)
-    with zipfile.ZipFile(ROOT/'Hindi-Overlay-2.0.1.zip','w',zipfile.ZIP_DEFLATED,compresslevel=2) as out:
+    with zipfile.ZipFile(ROOT/'Hindi-Overlay-2.0.2.zip','w',zipfile.ZIP_DEFLATED,compresslevel=2) as out:
         for name in FILES: out.write(ROOT/name,name)
         for name in HASHES: out.write(CACHE/name,name)
 if __name__=='__main__':

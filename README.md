@@ -2,15 +2,11 @@
 
 A desktop Chrome extension that listens to the current YouTube tab after a toolbar click. It uses a local multilingual Whisper Small model to translate speech directly into English, including on videos with **CC switched off**. It draws text near the top of the video. No microphone, YouTube transcript, API key, Python server or account is needed to watch.
 
-## Update from 2.0.0
+## Install or update
 
-Download **Hindi-Overlay-2.0.1-patch.zip** from [Releases](https://github.com/Biaka57/hindi-overlay/releases). Extract its contents directly into the folder you previously loaded in Chrome, next to the old manifest.json. Replace matching files and leave the models and vendor folders intact. On the extension card at `chrome://extensions`, click Reload (the circular arrow). Verify the version is 2.0.1 and refresh YouTube. This small patch will not run by itself.
-
-## Install the packaged extension
-
-1. Download **Hindi-Overlay-2.0.1.zip** from [Releases](https://github.com/Biaka57/hindi-overlay/releases) and extract it into a permanent folder. The large download contains the speech model. The repository's source ZIP needs a build first.
-2. Open `chrome://extensions` in desktop Chrome 116 or later. Disable the old caption-based version to prevent two overlays. Turn on **Developer mode**, choose **Load unpacked** and select the extracted folder containing manifest.json.
-3. Pin **Hindi Overlay • Speech to English** from the Extensions menu. Refresh any open YouTube tabs.
+1. Download [Hindi-Overlay-2.0.2.zip](https://github.com/Biaka57/hindi-overlay/releases/download/v2.0.2/Hindi-Overlay-2.0.2.zip) and extract the full archive to a new permanent folder. The old patch and GitHub’s automatic source archives lack the bundled model and runtime.
+2. In desktop Chrome 116 or later, open `chrome://extensions`. Disable all older Hindi Overlay copies. Enable **Developer mode**, choose **Load unpacked** and select the extracted folder containing `manifest.json`, `audio.html`, `recovery.html`, `models` and `vendor`.
+3. Confirm the card shows **2.0.2**. Pin **Hindi Overlay • Speech to English** from the Extensions menu and refresh any open YouTube tabs.
 
 ## Watch
 
@@ -22,7 +18,9 @@ Open a regular www.youtube.com/watch video. Use **1× speed** with YouTube sound
 
 ## Capture recovery
 
-Version 2.0.1 removes the cross-origin isolation settings associated with tab capture startup failures. If Chrome cannot open the tab audio, the extension tries the current video element’s audio track automatically. The message **Using video audio** indicates this switch. If Chrome asks for a playback gesture, click in the player and press play. The fallback processes only the video audio and stops its unused video track immediately. Protected streams and some cross-origin videos cannot provide an audio track.
+Version 2.0.2 checks the speech files before starting. If Chrome cannot load the hidden audio page, the extension opens a background tab named **Hindi Overlay · Audio helper** and uses the video’s own audio. Leave the helper open while watching. Closing it stops translation.
+
+If Chrome cannot open the tab audio, the extension tries the current video element’s audio track automatically. The message **Using video audio** indicates this switch. If Chrome asks for a playback gesture, click in the player and press play. The fallback processes only the video audio and stops its unused video track immediately. Protected streams and some cross-origin videos cannot provide an audio track.
 
 ## Troubleshooting
 
@@ -39,7 +37,7 @@ The extension processes the selected tab's audio, including any other sounds pla
 
 Run `python build.py` with Python 3.10+ in this source folder to download the pinned model and runtime, verify the files and build the ZIP. The installed extension does not require Python. Run `node --test test.cjs` with Node.js 20+ for unit tests. Only files explicitly listed in build.py are packaged.
 
-A local Chromium harness ran the actual Web Audio processor, speech worker and overlay on recorded Hindi from [Google FLEURS](https://huggingface.co/datasets/google/fleurs), with simulated extension APIs and player timing. The test audio is not distributed. In a second test, a simulated tab capture failure triggered the fallback on an actual HTML video element with recorded Hindi. English appeared and sound resumed on replay. The installed Chrome extension still needs a live YouTube playback test.
+For 2.0.2, a local Chromium test played recorded Hindi from [Google FLEURS](https://huggingface.co/datasets/google/fleurs) in a video element without captions. Both the normal path and a simulated “Page failed to load” produced English text on replay with sound enabled. The test used real Web Audio and Whisper with simulated Chrome extension APIs. The test clip is excluded from the release. Live YouTube translation remains unverified.
 
 ## Credits
 

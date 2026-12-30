@@ -78,6 +78,14 @@ async function start(m){
 }
 chrome.runtime.onMessage.addListener((m,sender,respond)=>{
   if(m.dest!=='audio')return;
+  if(m.kind==='ping' && !sender.tab){
+    respond({ready:true,helper:location.pathname.endsWith('/recovery.html')});return;
+  }
+  if(m.kind==='shutdown' && !sender.tab && (!token||m.token===token)){
+    releaseCapture();worker?.terminate();respond({ok:true});
+    if(location.pathname.endsWith('/recovery.html'))window.close();
+    return;
+  }
   if(m.kind==='start' && !sender.tab){
     start(m).then(()=>respond({ok:true})).catch(e=>{
       releaseCapture();worker?.terminate();

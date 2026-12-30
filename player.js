@@ -188,7 +188,7 @@
     mode=Number.isFinite(media.duration)&&!root.classList.contains('ytp-live')?'sync':'live';
     phase='loading';started=performance.now();autoResume=!media.paused && !ad();
     if(autoResume)media.pause();
-    layout();mask('Loading the local Hindi speech model…');
+    layout();mask('Checking Hindi Overlay 2.0.2…');
     live.textContent=mode==='sync'?'Go live':'Use sync';
     media.addEventListener('seeking',onSeek);media.addEventListener('seeked',onSeeked);
     clockTimer=setInterval(tick,100);tick();
@@ -199,6 +199,7 @@
     if(m.kind==='open'){begin(m.token);respond({ok:true});return}
     if(m.kind==='closed'){cleanup(m.reason);return}
     if(m.token!==session||!session)return;
+    if(m.kind==='loading'){mask('Loading the local speech model…');return}
     if(m.kind==='direct'){
       try{directAudio();mask('Using video audio · loading speech model…');respond({ok:true})}
       catch(e){respond({ok:false,error:e.message})}
